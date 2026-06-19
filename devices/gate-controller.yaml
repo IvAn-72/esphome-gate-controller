@@ -1,55 +1,21 @@
 #############################################################################################
 #                                                                                           #
-#                              GATE CONTROLLER - FSM BASED                                  #
+#                             CAME GATE CONTROLLER                                          #
 #                                                                                           #
 #############################################################################################
 #
 # OVERVIEW
 # ========
-# This ESPHome configuration implements a smart gate controller using a Finite State Machine
-# (FSM) architecture. It replaces the traditional ESPHome template cover approach with a
-# cleaner, more maintainable design where:
-#   - The FSM owns all state logic and transitions
-#   - The cover component is a thin UI facade that sends commands to the FSM
-#   - Scripts handle discrete tasks (motor control, soft start/stop, position tracking)
-#   - One interval: endstop safety watchdog (100ms); NeoPixel LEDs driven by addressable_lambda effect
+# This ESPHome configuration implements a smart gate controller using a CAME GATE. It replaces
+# the traditional ESPHome template cover approach with a cleaner, more maintainable design where:
+#   - The cover component is a thin UI facade that sends commands to the CAME GATE
 #
 # HARDWARE
 # ========
-# - ESP32 D1 Mini (Wemos D1 Mini32)
-# - MCP23017 I2C GPIO Expander (address 0x20)
-#   Port A - Inputs:
-#     GPA0: Open endstop switch
-#     GPA1: Close endstop switch  
-#     GPA2: Cycle button (one-button control, momentary)
-#     GPA3: OPEN button (hold-to-operate / dead man's switch)
-#     GPA4: CLOSE button (hold-to-operate / dead man's switch)
-#     GPA5: STOP button (dedicated emergency stop, momentary)
-#     GPA6: Reboot/Reset button (3s hold = reboot, 10s hold = reset times + reboot)
-#     GPA7: (spare)
-#   Port B - Outputs:
-#     GPB0-GPB7: (all spare - LEDs moved to NeoPixel)
+# - ESP32 
+# - Level 
+# - Jutput rele  Port A - Inputs:
 #
-# - NeoPixel strip: 2x WS2812B on GPIO27 (LED[0]=Open, LED[1]=Close)
-# - INA260 Current Sensor (address 0x40) - for motor current monitoring
-# - PWM motor driver on GPIO16 (open) and GPIO17 (close)
-# - Power LED wired directly to 3.3V (no GPIO needed)
-#
-# LED BEHAVIOR (NeoPixel - 2 LEDs):
-#   State                  LED[0] Open   LED[1] Close  Pattern
-#   STOPPED_UNKNOWN        White         White          Slow pulse 0.5Hz
-#   OPENING (FSM)          Green         Off            Fast flash 2Hz
-#   OPENING_CYCLE (FSM)    Green         Off            Fast flash 2Hz
-#   OPEN                   Green         Off            Solid
-#   OPEN_CYCLE             Blue          Blue           Slow flash 0.5Hz
-#   CLOSING (FSM)          Off           Red            Fast flash 2Hz
-#   CLOSED                 Off           Red            Solid
-#   PAUSED_FROM_OPENING    Red           Red            Solid
-#   PAUSED_FROM_CLOSING    Red           Red            Solid
-#   STOPPED                Red           Red            Solid
-#   FAULT                  Red/Off       Off/Red        Fast alternating 2Hz
-#   JOG OPEN               Green         Off            Medium flash 1Hz
-#   JOG CLOSE              Off           Red            Medium flash 1Hz
 #
 # ARCHITECTURE
 # ============
@@ -80,8 +46,6 @@
 #           ▼
 #   ┌─────────────────────────────────────────────────────────────────┐
 #   │  Scripts                                                        │
-#   │  Motor:    motor_stop, motor_start, apply_pwm                   │
-#   │  PWM:      soft_start_ramp, soft_stop_ramp                      │
 #   │  Position: position_tracking, move_to_position                  │
 #   │  Auto:     auto_close_countdown, cancel_auto_close              │
 #   │  Safety:   obstacle_monitor, clear_obstacle_state,              │
@@ -89,7 +53,7 @@
 #   │  Init:     check_initial_state, enter_idle_state                │
 #   └─────────────────────────────────────────────────────────────────┘
 #
-# FSM STATE DIAGRAM
+#  STATE DIAGRAM
 # =================
 #
 #                          ┌──────────────────┐
@@ -164,46 +128,21 @@
 # FEATURES
 # ========
 #
-# 1. TIMING LEARNING
+# . TIMING LEARNING
 #    - Automatically measures full travel time on first endstop-to-endstop run
 #    - Only arms timing when: (a) no learned time exists, AND (b) starting from endstop
 #    - Learned times persist across reboots (restore_value: yes)
 #    - Used for position estimation and soft start/stop calculations
 #    - Can be reset via "Reset Learned Times" button
 #
-# 2. SOFT START
-#    - Ramps PWM from 20% to 100% over first 10% of travel
-#    - Reduces mechanical stress on gate and motor
-#    - DISABLED during timing learning runs (needs consistent speed for accurate measurement)
-#    - Runs in dedicated script with 25ms update interval
-#
-# 3. SOFT STOP
-#    - Ramps PWM from 100% down to 45% in last 5% before destination
-#    - Works for both endstop targets AND position targets
-#    - Reduces impact when stopping at any position
-#    - 25ms update interval for smooth deceleration
-#
-# 4. POSITION TRACKING
-#    - Estimates gate position based on elapsed time vs learned/fallback travel time
-#    - Updates every 25ms while moving
-#    - Publishes to cover component for Home Assistant display
-#    - Resets to 0% or 100% when endstops are hit (ground truth)
-#
-# 5. POSITION CONTROL
-#    - Move gate to any position via Home Assistant cover slider
-#    - Uses move_to_position script which sets position_target and triggers FSM
-#    - position_tracking monitors progress and triggers STOP when target reached
-#    - 2% deadband prevents hunting
-#    - Soft start/stop work normally for position moves
-#
-# 6. AUTO-CLOSE
+# . AUTO-CLOSE
 #    - When opening via CYCLE from CLOSED, arms auto-close countdown
 #    - Countdown duration pulled from Home Assistant input_number entity
 #    - Countdown only ticks while gate is at OPEN endstop (OPEN_CYCLE state)
 #    - Pressing CYCLE while countdown active cancels it (transitions to OPEN)
 #    - Cancelled automatically if gate moves or stops mid-travel
 #
-# 7. ONE-BUTTON (CYCLE) CONTROL
+# . ONE-BUTTON (CYCLE) CONTROL
 #    - CLOSED → OPENING_CYCLE (with auto-close armed)
 #    - OPEN_CYCLE + countdown active → OPEN (cancel countdown)
 #    - OPEN → CLOSING
@@ -212,7 +151,7 @@
 #    - PAUSED_FROM_OPENING → CLOSING
 #    - PAUSED_FROM_CLOSING → OPENING (auto-close rearms)
 #
-# 8. OBSTACLE DETECTION
+# . OBSTACLE DETECTION
 #    - Monitors motor current via INA260 while moving
 #    - Threshold adjustable via Home Assistant number entity
 #    - Threshold increased 15% near endstops (0-10% and 90-100%)
@@ -221,13 +160,13 @@
 #    - First hit: reverses by configurable distance (default 15%)
 #    - Second hit during reverse: FAULT state (hard stop)
 #
-# 9. MOVEMENT TIMEOUT
+# . MOVEMENT TIMEOUT
 #    - Watchdog timer based on learned travel time × 1.5
 #    - Triggers FAULT_CMD if gate hasn't reached destination
 #    - Protects against stuck endstops, mechanical jams, or belt slip
 #    - Automatically cancelled when motion stops normally
 #
-# 10. HOLD-TO-OPERATE / JOG MODE
+# . HOLD-TO-OPERATE / JOG MODE
 #     - OPEN and CLOSE buttons use dead man's switch pattern
 #     - BYPASSES FSM entirely — direct PWM motor control at 70% speed
 #     - Motor runs only while button is physically held down
@@ -238,13 +177,6 @@
 #     - If jog hits endstop: endstop handler fires, syncs FSM state automatically
 #     - If jog stops mid-travel: FSM stays in prior state, Cycle resumes normal ops
 #
-# 11. CONTROL PANEL
-#     - Standalone operation without PC/phone interface
-#     - 5 buttons: Cycle, Open (hold), Close (hold), Stop, Reboot/Reset
-#     - 2x NeoPixel WS2812B (GPIO27): Open indicator, Close indicator
-#     - Power LED hardwired to 3.3V (always on when powered)
-#     - LED state updated every 125ms via addressable_lambda effect
-#     - Reboot/Reset button: 3s hold = reboot, 10s hold = reset times + reboot
 #
 # GLOBALS REFERENCE
 # =================
@@ -397,7 +329,7 @@
 
 substitutions:
   device_name: gate-controller               # Used by esp_common.yaml
-  device_description: "FSM-based gate controller with obstacle detection"
+  device_description: "gate controller with obstacle detection"
   name_no_dashes: gate_controller
   friendly_name: Gate Controller
   restore_mode_setting: RESTORE_DEFAULT_OFF
@@ -405,13 +337,8 @@ substitutions:
   # ESP32 GPIO pins
   open_pin:      GPIO16     # PWM output for opening motor direction
   close_pin:     GPIO17     # PWM output for closing motor direction
-  i2c_sda:       GPIO21     # I2C data line (MCP23017 + INA260)
-  i2c_scl:       GPIO22     # I2C clock line
-  neopixel_pin:  GPIO33     # NeoPixel data line (2x WS2812B panel LEDs)
-
-  # I2C peripheral addresses (change if address pins are wired differently)
-  mcp23017_address: "0x20"   # MCP23017 GPIO expander  (A0-A2 pins set this)
-  ina260_address:   "0x40"   # INA260 current sensor    (VS  pin  sets this)
+  door_pin:      GPIO16     # PWM output for opening motor direction
+  gate_pin:      GPIO16     # PWM output for opening motor direction
 
   # ---------------------------------------------------------------------------
   # TUNABLE MOTION PARAMETERS
@@ -456,8 +383,6 @@ substitutions:
   #   GPA5 (pin  5) : Stop button  (momentary)
   #   GPA6 (pin  6) : Reboot/Reset button
   #   GPA7 (pin  7) : spare
-  # Port B - Outputs:
-  #   GPB0-GPB7     : spare (LEDs moved to NeoPixel on GPIO27)
 
 #############################################################################################
 # ESPHOME CORE CONFIGURATION
@@ -543,23 +468,6 @@ interval:
           }
 
 
-#############################################################################################
-# I2C BUS CONFIGURATION
-#############################################################################################
-
-i2c:
-  sda: ${i2c_sda}
-  scl: ${i2c_scl}
-  scan: true
-  frequency: 100khz
-
-#############################################################################################
-# GPIO EXPANDER
-#############################################################################################
-
-mcp23017:
-  - id: gate_io_expander
-    address: ${mcp23017_address}
 
 #############################################################################################
 # GLOBALS (STATE VARIABLES)
